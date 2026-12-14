@@ -1785,36 +1785,65 @@
       voiceLog(`#${player.num} ${player.name} — ${group.label}: ${opt.label}`, true);
     }
 
+    // iPhone/iPad: todo navegador (Safari, Chrome) usa el motor de Apple y el modo continuo falla;
+    // allí se escucha frase por frase y se reinicia solo.
+    const IS_IOS = /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+                   (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+    const IS_STANDALONE = window.navigator.standalone === true ||
+                          window.matchMedia("(display-mode: standalone)").matches;
+    let fatal = false;
+
+    function stopListening(msg){
+      listening = false;
+      btn.textContent = "🎤 Activar dictado";
+      status.textContent = msg;
+      try { if(rec) rec.abort(); } catch(_){}
+    }
+
     function startRec(){
+      fatal = false;
       rec = new SR();
       rec.lang = "es-CO";
-      rec.continuous = true;
+      rec.continuous = !IS_IOS;
       rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onstart = ()=>{ status.textContent = "Escuchando… di la jugada."; };
       rec.onresult = (e)=>{
         for(let i=e.resultIndex; i<e.results.length; i++){
-          if(e.results[i].isFinal) processTranscript(e.results[i][0].transcript);
+          if(e.results[i].isFinal || IS_IOS) processTranscript(e.results[i][0].transcript);
         }
       };
       rec.onerror = (e)=>{
-        if(e.error==="not-allowed"){
-          status.textContent = "Permiso de micrófono denegado. Actívalo en la configuración del navegador.";
-          listening = false; btn.textContent = "🎤 Activar dictado";
-        }
+        if(e.error==="no-speech" || e.error==="aborted") return; // silencio: se reinicia solo
+        fatal = true;
+        const msgs = {
+          "not-allowed": "Permiso de micrófono denegado. Actívalo en la configuración del navegador.",
+          "service-not-allowed": IS_IOS
+            ? (IS_STANDALONE
+                ? "En iPhone/iPad el dictado no funciona desde el ícono de inicio. Abre la página en Safari."
+                : "El dictado está desactivado. Ve a Ajustes → General → Teclado → Activar dictado (y Siri activado).")
+            : "El navegador no permite el dictado. Prueba en Chrome o Safari.",
+          "audio-capture": "No se detecta el micrófono. Revisa que no lo esté usando otra app.",
+          "network": "El dictado necesita internet. Revisa la conexión.",
+          "language-not-supported": "El idioma español no está disponible para dictado en este equipo."
+        };
+        stopListening(msgs[e.error] || `Error de dictado: ${e.error}`);
       };
-      rec.onend = ()=>{ if(listening) rec.start(); }; // se reinicia solo mientras esté activo
-      rec.start();
+      rec.onend = ()=>{
+        if(!listening || fatal) return;
+        setTimeout(()=>{ if(listening) startRec(); }, 250); // instancia nueva: más estable en iOS
+      };
+      try { rec.start(); }
+      catch(err){ stopListening(`No se pudo iniciar el dictado: ${err.message || err}`); }
     }
 
     btn.addEventListener("click", ()=>{
       if(listening){
-        listening = false;
-        if(rec) rec.stop();
-        btn.textContent = "🎤 Activar dictado";
-        status.textContent = "Inactivo.";
+        stopListening("Inactivo.");
       } else {
         listening = true;
         btn.textContent = "⏹ Detener dictado";
-        status.textContent = "Escuchando… di la jugada.";
+        status.textContent = "Activando micrófono…";
         startRec();
       }
     });
